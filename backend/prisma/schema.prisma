@@ -17,6 +17,7 @@ model User {
   firstName     String
   lastName      String
   role          UserRole  @default(WAREHOUSE)
+  permissions   Json      @default("{}")
   isActive      Boolean   @default(true)
   lastLoginAt   DateTime?
   createdAt     DateTime  @default(now())
@@ -33,6 +34,7 @@ model User {
 }
 
 enum UserRole {
+  MASTER
   ADMIN
   WAREHOUSE
   SALES
@@ -189,6 +191,7 @@ model Location {
 
   inventoryItems InventoryItem[]
   inventoryMovements InventoryMovement[]
+  goodsReceipts GoodsReceipt[]
 
   @@index([code])
 }

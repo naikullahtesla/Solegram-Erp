@@ -119,6 +119,7 @@ npm run dev
 - Frontend: http://localhost:3000
 - Backend: http://localhost:3001
 - Login: `admin@soleglam.com` / `admin123`
+- Master user (manages other users): `master@soleglam.com` / `master123`
 
 ## Deployment
 

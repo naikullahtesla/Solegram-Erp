@@ -3,8 +3,8 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { PrismaClient } from '@prisma/client';
 import { AuthRequest } from '../../shared/middleware/authenticate';
-import { requireRole } from '../../shared/middleware/authenticate';
 import { createAuditLog } from '../../shared/utils/auditLog';
+import { normalizePermissions, preparePermissionsPayload } from '../../shared/utils/permissions';
 
 const prisma = new PrismaClient();
 
@@ -76,6 +76,7 @@ export const login = async (req: Request, res: Response): Promise<void> => {
         firstName: user.firstName,
         lastName: user.lastName,
         role: user.role,
+        permissions: normalizePermissions(user.permissions, user.role),
       },
     });
   } catch (error) {
@@ -86,9 +87,9 @@ export const login = async (req: Request, res: Response): Promise<void> => {
 
 export const register = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    // Only admins can register new users
-    if (req.user?.role !== 'ADMIN') {
-      res.status(403).json({ error: 'Forbidden: Only admins can register users' });
+    // Only master users can register new users
+    if (req.user?.role !== 'MASTER') {
+      res.status(403).json({ error: 'Forbidden: Only master users can register new users' });
       return;
     }
 
@@ -120,6 +121,7 @@ export const register = async (req: AuthRequest, res: Response): Promise<void> =
         firstName,
         lastName,
         role: role || 'WAREHOUSE',
+        permissions: preparePermissionsPayload(req.body.permissions, role || 'WAREHOUSE'),
       },
     });
 
@@ -139,6 +141,7 @@ export const register = async (req: AuthRequest, res: Response): Promise<void> =
         firstName: user.firstName,
         lastName: user.lastName,
         role: user.role,
+        permissions: normalizePermissions(user.permissions, user.role),
       },
     });
   } catch (error) {
@@ -165,6 +168,7 @@ export const getCurrentUser = async (req: AuthRequest, res: Response): Promise<v
         isActive: true,
         lastLoginAt: true,
         createdAt: true,
+        permissions: normalizePermissions(user.permissions, user.role),
       },
     });
 

@@ -7,17 +7,17 @@ import {
   updateShopifyInventory,
 } from './controller';
 
-const router = Router();
+const shopifyRouter = Router();
 
 // Webhook endpoint (no auth required - uses HMAC verification)
 // Use express.raw() middleware in index.ts for body parsing
-router.post('/webhooks', (req: Request, res: Response) => handleWebhook(req, res));
+shopifyRouter.post('/webhooks', (req: Request, res: Response) => handleWebhook(req, res));
 
 // Manual sync endpoints (require auth)
-router.post('/sync/orders', syncOrders);
-router.post('/sync/products', syncProducts);
-router.post('/sync/inventory', syncInventory);
-router.post('/inventory/update', updateShopifyInventory);
+shopifyRouter.post('/sync/orders', syncOrders);
+shopifyRouter.post('/sync/products', syncProducts);
+shopifyRouter.post('/sync/inventory', syncInventory);
+shopifyRouter.post('/inventory/update', updateShopifyInventory);
 
-export default router;
+export { shopifyRouter };
 

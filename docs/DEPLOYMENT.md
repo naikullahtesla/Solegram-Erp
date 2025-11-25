@@ -93,7 +93,7 @@ Create a `.env` file with production values:
 ```bash
 # Database - Use strong passwords!
 POSTGRES_USER=soleglam_prod
-POSTGRES_PASSWORD=<strong-random-password>
+POSTGRES_PASSWORD=<osamarandino1>
 POSTGRES_DB=soleglam_prod
 
 # Backend

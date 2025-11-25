@@ -1,10 +1,28 @@
 import { PrismaClient } from '@prisma/client';
 import bcrypt from 'bcryptjs';
+import { getDefaultPermissions } from '../src/shared/utils/permissions';
 
 const prisma = new PrismaClient();
 
 async function main() {
   console.log('Seeding database...');
+
+  // Create master user
+  const masterPassword = await bcrypt.hash('master123', 10);
+  const master = await prisma.user.upsert({
+    where: { email: 'master@soleglam.com' },
+    update: {},
+    create: {
+      email: 'master@soleglam.com',
+      passwordHash: masterPassword,
+      firstName: 'Master',
+      lastName: 'Admin',
+      role: 'MASTER',
+      isActive: true,
+      permissions: getDefaultPermissions('MASTER'),
+    },
+  });
+  console.log('Created master user:', master.email);
 
   // Create admin user
   const adminPassword = await bcrypt.hash('admin123', 10);
@@ -18,6 +36,7 @@ async function main() {
       lastName: 'User',
       role: 'ADMIN',
       isActive: true,
+      permissions: getDefaultPermissions('ADMIN'),
     },
   });
   console.log('Created admin user:', admin.email);
@@ -34,6 +53,7 @@ async function main() {
       lastName: 'Staff',
       role: 'WAREHOUSE',
       isActive: true,
+      permissions: getDefaultPermissions('WAREHOUSE'),
     },
   });
   console.log('Created warehouse user:', warehouse.email);
