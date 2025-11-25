@@ -1,0 +1,778 @@
+// SoleGlam ERP Database Schema
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== AUTHENTICATION & USERS ====================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  passwordHash  String
+  firstName     String
+  lastName      String
+  role          UserRole  @default(WAREHOUSE)
+  isActive      Boolean   @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  auditLogs     AuditLog[]
+  inventoryMovements InventoryMovement[]
+  orders        Order[]   @relation("OrderCreator")
+  pickLists     PickList[]
+
+  @@index([email])
+  @@index([role])
+}
+
+enum UserRole {
+  ADMIN
+  WAREHOUSE
+  SALES
+  FINANCE
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  userId      String
+  action      String   // CREATE, UPDATE, DELETE, VIEW, etc.
+  entityType  String   // Product, Order, Inventory, etc.
+  entityId    String
+  changes     Json?    // Store before/after changes
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}
+
+// ==================== PRODUCTS & CATALOGUE ====================
+
+model Category {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  description String?
+  parentId    String?
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent      Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children    Category[] @relation("CategoryHierarchy")
+  products    Product[]
+
+  @@index([slug])
+  @@index([parentId])
+}
+
+model Product {
+  id              String   @id @default(cuid())
+  sku             String   @unique
+  styleCode       String?  @unique // SG-###
+  name            String
+  description     String?  @db.Text
+  categoryId      String
+  brand           String?  @default("SoleGlam")
+  
+  // Pricing
+  costPrice       Decimal  @db.Decimal(10, 2) // Cost from supplier
+  retailPrice     Decimal  @db.Decimal(10, 2)
+  currency        String   @default("PKR") // PKR, AED
+  
+  // Shopify Integration
+  shopifyId       String?  @unique
+  shopifyVariantId String?
+  shopifyHandle   String?
+  
+  // Metadata
+  isActive        Boolean  @default(true)
+  isDigital       Boolean  @default(false)
+  tags            String[] // Array of tags for filtering
+  
+  // Custom attributes (JSON for flexibility)
+  customAttributes Json?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  category        Category       @relation(fields: [categoryId], references: [id])
+  variants        ProductVariant[]
+  images          ProductImage[]
+  inventoryItems  InventoryItem[]
+  orderItems      OrderItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@index([sku])
+  @@index([categoryId])
+  @@index([shopifyId])
+  @@index([isActive])
+}
+
+model ProductVariant {
+  id          String   @id @default(cuid())
+  productId   String
+  sku         String   @unique // Unique SKU for variant (e.g., SG-001-RED-38)
+  
+  // Variant attributes
+  size        String?
+  color       String?
+  material    String?
+  style       String?
+  
+  // Pricing override (if different from product base price)
+  priceOverride Decimal? @db.Decimal(10, 2)
+  
+  // Shopify
+  shopifyVariantId String? @unique
+  
+  // Metadata
+  barcode     String?  @unique
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  
+  // Custom attributes
+  customAttributes Json?
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  product     Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventoryItems InventoryItem[]
+  orderItems     OrderItem[]
+  purchaseOrderItems PurchaseOrderItem[]
+
+  @@index([productId])
+  @@index([sku])
+  @@index([barcode])
+}
+
+model ProductImage {
+  id          String   @id @default(cuid())
+  productId   String
+  url         String
+  altText     String?
+  sortOrder   Int      @default(0)
+  isPrimary   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  product     Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+}
+
+// ==================== INVENTORY & WAREHOUSE ====================
+
+model Location {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique // WAREHOUSE-01, STORE-01, etc.
+  address     String?
+  city        String?
+  country     String?
+  isActive    Boolean  @default(true)
+  isDefault   Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  inventoryItems InventoryItem[]
+  inventoryMovements InventoryMovement[]
+
+  @@index([code])
+}
+
+model InventoryItem {
+  id              String   @id @default(cuid())
+  productId       String
+  variantId       String?
+  locationId      String
+  
+  // Stock levels
+  quantityOnHand  Int      @default(0)
+  quantityReserved Int     @default(0) // Reserved for orders
+  quantityAvailable Int    @default(0) // Available = OnHand - Reserved
+  reorderPoint    Int      @default(0)
+  maxStockLevel   Int?
+  
+  // Cost tracking
+  averageCost     Decimal  @db.Decimal(10, 2) @default(0)
+  lastCost        Decimal? @db.Decimal(10, 2)
+  
+  // Tracking
+  lastCountedAt   DateTime?
+  lastMovementAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  product         Product          @relation(fields: [productId], references: [id])
+  variant         ProductVariant?  @relation(fields: [variantId], references: [id])
+  location        Location         @relation(fields: [locationId], references: [id])
+  movements       InventoryMovement[]
+
+  @@unique([productId, variantId, locationId])
+  @@index([locationId])
+  @@index([productId, variantId])
+}
+
+model InventoryMovement {
+  id              String            @id @default(cuid())
+  inventoryItemId String
+  userId          String?
+  
+  // Movement details
+  type            InventoryMovementType
+  quantity        Int // Positive for in, negative for out
+  quantityBefore  Int
+  quantityAfter   Int
+  
+  // Reference
+  referenceType   String? // ORDER, PURCHASE_ORDER, RETURN, ADJUSTMENT, etc.
+  referenceId     String?
+  
+  // Notes
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+
+  inventoryItem   InventoryItem @relation(fields: [inventoryItemId], references: [id])
+  user            User?         @relation(fields: [userId], references: [id])
+  location        Location?     @relation(fields: [locationId], references: [id])
+  locationId      String?
+
+  @@index([inventoryItemId])
+  @@index([referenceType, referenceId])
+  @@index([createdAt])
+  @@index([type])
+}
+
+enum InventoryMovementType {
+  RECEIPT        // Goods received from supplier
+  SALE           // Sale/dispatch
+  RETURN         // Customer return
+  TRANSFER_IN    // Transfer from another location
+  TRANSFER_OUT   // Transfer to another location
+  ADJUSTMENT     // Manual adjustment
+  DAMAGE         // Damaged stock
+  LOSS           // Lost stock
+  RETURN_TO_VENDOR // Return to supplier
+}
+
+// ==================== ORDERS & SALES ====================
+
+model Customer {
+  id              String   @id @default(cuid())
+  
+  // Shopify integration
+  shopifyId       String?  @unique
+  
+  // Customer info
+  email           String?  @unique
+  phone           String?
+  firstName       String?
+  lastName        String?
+  fullName        String?
+  
+  // Address
+  addressLine1    String?
+  addressLine2    String?
+  city            String?
+  state           String?
+  postalCode      String?
+  country         String?
+  
+  // Metadata
+  tags            String[] // Preferred sizes, colors, etc.
+  notes           String?  @db.Text
+  totalOrders     Int      @default(0)
+  totalSpent      Decimal  @db.Decimal(10, 2) @default(0)
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  orders          Order[]
+
+  @@index([email])
+  @@index([shopifyId])
+}
+
+model Order {
+  id              String   @id @default(cuid())
+  
+  // Shopify integration
+  shopifyOrderId  String?  @unique
+  shopifyOrderNumber String?
+  
+  // Order info
+  orderNumber     String   @unique // Internal order number (SO-######)
+  customerId      String?
+  channel         OrderChannel @default(WEBSITE)
+  
+  // Status workflow
+  status          OrderStatus @default(PENDING)
+  fulfillmentStatus FulfillmentStatus @default(UNFULFILLED)
+  
+  // Financial
+  subtotal        Decimal  @db.Decimal(10, 2)
+  tax             Decimal  @db.Decimal(10, 2) @default(0)
+  shipping        Decimal  @db.Decimal(10, 2) @default(0)
+  discount        Decimal  @db.Decimal(10, 2) @default(0)
+  total           Decimal  @db.Decimal(10, 2)
+  currency        String   @default("PKR")
+  
+  // Payment
+  paymentStatus   PaymentStatus @default(UNPAID)
+  paymentMethod   String?
+  paidAt          DateTime?
+  
+  // Shipping
+  shippingMethod  String?
+  trackingNumber  String?
+  shippedAt       DateTime?
+  deliveredAt     DateTime?
+  
+  // Addresses
+  shippingAddress Json     // Full address object
+  billingAddress  Json?
+  
+  // Metadata
+  notes           String?  @db.Text
+  tags            String[]
+  
+  // User tracking
+  createdById     String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  customer        Customer?  @relation(fields: [customerId], references: [id])
+  createdBy       User?      @relation("OrderCreator", fields: [createdById], references: [id])
+  items           OrderItem[]
+  fulfillments    Fulfillment[]
+  returns         OrderReturn[]
+  pickLists       PickList[]
+
+  @@index([orderNumber])
+  @@index([shopifyOrderId])
+  @@index([status])
+  @@index([customerId])
+  @@index([createdAt])
+}
+
+enum OrderChannel {
+  WEBSITE
+  INSTAGRAM
+  WHATSAPP
+  PHONE
+  MARKETPLACE
+  OTHER
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PROCESSING
+  PICKED
+  PACKED
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  REFUNDED
+}
+
+enum FulfillmentStatus {
+  UNFULFILLED
+  PARTIAL
+  FULFILLED
+}
+
+enum PaymentStatus {
+  UNPAID
+  PARTIAL
+  PAID
+  REFUNDED
+}
+
+model OrderItem {
+  id              String   @id @default(cuid())
+  orderId         String
+  productId       String
+  variantId       String?
+  
+  // Product snapshot (at time of order)
+  productName     String
+  variantName     String? // e.g., "Red - Size 38"
+  sku             String
+  
+  // Quantities
+  quantity        Int
+  quantityFulfilled Int    @default(0)
+  
+  // Pricing
+  unitPrice       Decimal  @db.Decimal(10, 2)
+  totalPrice      Decimal  @db.Decimal(10, 2)
+  costPrice       Decimal? @db.Decimal(10, 2) // For margin calculation
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order           Order         @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product         Product       @relation(fields: [productId], references: [id])
+  variant         ProductVariant? @relation(fields: [variantId], references: [id])
+
+  @@index([orderId])
+  @@index([productId])
+}
+
+model Fulfillment {
+  id              String   @id @default(cuid())
+  orderId         String
+  fulfillmentNumber String @unique
+  
+  status          FulfillmentStatus @default(UNFULFILLED)
+  trackingNumber  String?
+  carrier         String?
+  shippedAt       DateTime?
+  deliveredAt     DateTime?
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order           Order         @relation(fields: [orderId], references: [id])
+  items           FulfillmentItem[]
+
+  @@index([orderId])
+}
+
+model FulfillmentItem {
+  id              String   @id @default(cuid())
+  fulfillmentId   String
+  orderItemId     String
+  quantity        Int
+  
+  createdAt       DateTime @default(now())
+
+  fulfillment     Fulfillment @relation(fields: [fulfillmentId], references: [id], onDelete: Cascade)
+}
+
+model PickList {
+  id              String   @id @default(cuid())
+  orderId         String
+  userId          String? // Picker
+  status          PickListStatus @default(PENDING)
+  pickedAt        DateTime?
+  completedAt     DateTime?
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order           Order  @relation(fields: [orderId], references: [id])
+  user            User?  @relation(fields: [userId], references: [id])
+  items           PickListItem[]
+
+  @@index([orderId])
+  @@index([status])
+}
+
+enum PickListStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+model PickListItem {
+  id              String   @id @default(cuid())
+  pickListId      String
+  productId       String
+  variantId       String?
+  quantity        Int
+  quantityPicked  Int      @default(0)
+  location        String? // Warehouse location
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  pickList        PickList @relation(fields: [pickListId], references: [id], onDelete: Cascade)
+
+  @@index([pickListId])
+}
+
+model OrderReturn {
+  id              String   @id @default(cuid())
+  orderId         String
+  returnNumber    String   @unique
+  reason          String?
+  status          ReturnStatus @default(PENDING)
+  refundAmount    Decimal? @db.Decimal(10, 2)
+  refundedAt      DateTime?
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  order           Order  @relation(fields: [orderId], references: [id])
+  items           ReturnItem[]
+
+  @@index([orderId])
+  @@index([returnNumber])
+}
+
+enum ReturnStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PROCESSED
+  REFUNDED
+}
+
+model ReturnItem {
+  id              String   @id @default(cuid())
+  returnId        String
+  orderItemId     String
+  quantity        Int
+  condition       String? // NEW, USED, DAMAGED
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+
+  return          OrderReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+}
+
+// ==================== PURCHASING & SUPPLIERS ====================
+
+model Supplier {
+  id              String   @id @default(cuid())
+  name            String
+  code            String   @unique // SUP-###
+  contactName     String?
+  email           String?
+  phone           String?
+  address         String?
+  city            String?
+  country         String?
+  
+  // Terms
+  paymentTerms    String? // NET_30, NET_60, etc.
+  leadTimeDays    Int?    // Average lead time
+  currency        String? @default("PKR")
+  
+  // Performance tracking
+  totalOrders     Int      @default(0)
+  totalValue      Decimal  @db.Decimal(10, 2) @default(0)
+  averageLeadTime Decimal? @db.Decimal(10, 2)
+  fillRate        Decimal? @db.Decimal(5, 2) // Percentage
+  
+  // Status
+  isActive        Boolean  @default(true)
+  notes           String?  @db.Text
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  purchaseOrders  PurchaseOrder[]
+
+  @@index([code])
+  @@index([isActive])
+}
+
+model PurchaseOrder {
+  id              String   @id @default(cuid())
+  poNumber        String   @unique // PO-######
+  supplierId      String
+  
+  // Status
+  status          PurchaseOrderStatus @default(DRAFT)
+  
+  // Dates
+  orderDate       DateTime @default(now())
+  expectedDate    DateTime?
+  receivedDate    DateTime?
+  
+  // Financial
+  subtotal        Decimal  @db.Decimal(10, 2) @default(0)
+  tax             Decimal  @db.Decimal(10, 2) @default(0)
+  shipping        Decimal  @db.Decimal(10, 2) @default(0)
+  total           Decimal  @db.Decimal(10, 2) @default(0)
+  currency        String   @default("PKR")
+  
+  // Payment
+  paymentStatus   PaymentStatus @default(UNPAID)
+  paidAt          DateTime?
+  
+  // Tracking
+  notes           String?  @db.Text
+  referenceNumber String? // Supplier's PO reference
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  supplier        Supplier        @relation(fields: [supplierId], references: [id])
+  items           PurchaseOrderItem[]
+  receipts        GoodsReceipt[]
+
+  @@index([poNumber])
+  @@index([supplierId])
+  @@index([status])
+}
+
+enum PurchaseOrderStatus {
+  DRAFT
+  ISSUED
+  PARTIALLY_RECEIVED
+  RECEIVED
+  CANCELLED
+  CLOSED
+}
+
+model PurchaseOrderItem {
+  id              String   @id @default(cuid())
+  purchaseOrderId String
+  productId       String
+  variantId       String?
+  
+  // Product snapshot
+  productName     String
+  variantName     String?
+  sku             String
+  
+  // Quantities
+  quantityOrdered Int
+  quantityReceived Int     @default(0)
+  
+  // Pricing
+  unitCost        Decimal  @db.Decimal(10, 2)
+  totalCost       Decimal  @db.Decimal(10, 2)
+  
+  // Expected
+  expectedDate    DateTime?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Cascade)
+  product         Product       @relation(fields: [productId], references: [id])
+  variant         ProductVariant? @relation(fields: [variantId], references: [id])
+
+  @@index([purchaseOrderId])
+  @@index([productId])
+}
+
+model GoodsReceipt {
+  id              String   @id @default(cuid())
+  purchaseOrderId String
+  receiptNumber   String   @unique // GR-######
+  locationId      String
+  receivedDate    DateTime @default(now())
+  receivedBy      String?
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  purchaseOrder   PurchaseOrder @relation(fields: [purchaseOrderId], references: [id])
+  location        Location      @relation(fields: [locationId], references: [id])
+  items           GoodsReceiptItem[]
+
+  @@index([purchaseOrderId])
+  @@index([receiptNumber])
+}
+
+model GoodsReceiptItem {
+  id              String   @id @default(cuid())
+  goodsReceiptId  String
+  purchaseOrderItemId String
+  quantity        Int
+  unitCost        Decimal  @db.Decimal(10, 2)
+  condition       String? // GOOD, DAMAGED, etc.
+  notes           String?
+  
+  createdAt       DateTime @default(now())
+
+  goodsReceipt    GoodsReceipt @relation(fields: [goodsReceiptId], references: [id], onDelete: Cascade)
+}
+
+// ==================== FINANCE & ACCOUNTING ====================
+
+model FinancialTransaction {
+  id              String   @id @default(cuid())
+  
+  // Transaction type
+  type            FinancialTransactionType
+  category        String? // REVENUE, COST, EXPENSE, etc.
+  
+  // Reference
+  referenceType   String? // ORDER, PURCHASE_ORDER, etc.
+  referenceId     String?
+  
+  // Amount
+  amount          Decimal  @db.Decimal(10, 2)
+  currency        String   @default("PKR")
+  
+  // Dates
+  transactionDate DateTime @default(now())
+  dueDate         DateTime?
+  paidDate        DateTime?
+  
+  // Status
+  status          TransactionStatus @default(PENDING)
+  
+  // Details
+  description     String?
+  notes           String?  @db.Text
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([type])
+  @@index([referenceType, referenceId])
+  @@index([transactionDate])
+  @@index([status])
+}
+
+enum FinancialTransactionType {
+  REVENUE         // Sales revenue
+  COST_OF_GOODS   // COGS
+  EXPENSE         // Operating expenses
+  PAYMENT_RECEIVED // Customer payment
+  PAYMENT_MADE    // Supplier payment
+  REFUND          // Refund to customer
+}
+
+enum TransactionStatus {
+  PENDING
+  CLEARED
+  CANCELLED
+}
+
+// ==================== CONFIGURATION ====================
+
+model Configuration {
+  id              String   @id @default(cuid())
+  key             String   @unique
+  value           Json
+  description     String?
+  category        String? // SYSTEM, PRODUCT, ORDER, etc.
+  isPublic        Boolean  @default(false) // Can be accessed without auth
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([key])
+  @@index([category])
+}
+
+
